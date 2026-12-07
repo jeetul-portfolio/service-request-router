@@ -331,6 +331,8 @@ func withCORS(next http.Handler, allowedOrigins map[string]struct{}, allowedSubd
 				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, Origin, X-Requested-With, If-None-Match")
 			}
 			w.Header().Set("Access-Control-Max-Age", "600")
+			// Lets browser JS read server timing (the frontend's /stats page).
+			w.Header().Set("Access-Control-Expose-Headers", "X-Response-Time, X-Start-Time, X-End-Time")
 		}
 
 		if r.Method == http.MethodOptions {
