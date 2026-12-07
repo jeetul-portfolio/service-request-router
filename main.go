@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 type Config struct {
@@ -40,6 +42,9 @@ type compiledRule struct {
 	regex     *regexp.Regexp
 	proxy     *httputil.ReverseProxy
 }
+
+// requestStartKey carries the time the router received a request, for the gateway Server-Timing entry.
+type requestStartKey struct{}
 
 const (
 	matchPrefix = iota
@@ -94,7 +99,7 @@ func (h *routerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for _, rule := range h.rules {
 		if rule.matches(reqHost, path) {
 			log.Printf("route matched: method=%s from=%s host=%s path=%s rule=%s target=%s", r.Method, r.RemoteAddr, reqHost, path, ruleIdentifier(rule), rule.rule.Host)
-			rule.proxy.ServeHTTP(w, r)
+			rule.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestStartKey{}, time.Now())))
 			return
 		}
 	}
@@ -306,6 +311,11 @@ func newProxy(target *url.URL) *httputil.ReverseProxy {
 		resp.Header.Del("Access-Control-Expose-Headers")
 		resp.Header.Del("Access-Control-Max-Age")
 
+		// Router received the request -> upstream response headers arrived: the API's time plus the hop to it.
+		if started, ok := resp.Request.Context().Value(requestStartKey{}).(time.Time); ok {
+			resp.Header.Add("Server-Timing", fmt.Sprintf("gateway;dur=%.1f", float64(time.Since(started).Microseconds())/1000))
+		}
+
 		return nil
 	}
 
@@ -331,8 +341,8 @@ func withCORS(next http.Handler, allowedOrigins map[string]struct{}, allowedSubd
 				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, Origin, X-Requested-With, If-None-Match")
 			}
 			w.Header().Set("Access-Control-Max-Age", "600")
-			// Lets browser JS read server timing (the frontend's /stats page).
-			w.Header().Set("Access-Control-Expose-Headers", "X-Response-Time, X-Start-Time, X-End-Time")
+			// Lets browser JS read server timing (the frontend's /stats page); Server-Timing carries app, db and gateway.
+			w.Header().Set("Access-Control-Expose-Headers", "X-Response-Time, X-Start-Time, X-End-Time, Server-Timing")
 		}
 
 		if r.Method == http.MethodOptions {
