@@ -17,6 +17,10 @@ import (
 	"time"
 )
 
+// internalScopesHeader marks in-cluster calls that core trusts without a token.
+// This router is the public entry point, so it must never forward one.
+const internalScopesHeader = "X-Internal-Scopes"
+
 type Config struct {
 	Port  int    `json:"port"`
 	Rules []Rule `json:"rules"`
@@ -292,6 +296,7 @@ func newProxy(target *url.URL) *httputil.ReverseProxy {
 
 	proxy.Director = func(req *http.Request) {
 		originalDirector(req)
+		req.Header.Del(internalScopesHeader)
 		req.Header.Set("X-Forwarded-Host", req.Host)
 		req.Header.Set("X-Forwarded-Proto", req.URL.Scheme)
 		req.Header.Set("X-Forwarded-For", req.RemoteAddr)

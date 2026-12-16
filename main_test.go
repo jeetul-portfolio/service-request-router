@@ -36,3 +36,31 @@ func TestProxyAddsGatewayTimingAndExposesIt(t *testing.T) {
 		t.Fatalf("expose headers = %q", got)
 	}
 }
+
+// Core trusts X-Internal-Scopes instead of a token, so a public request must never carry it upstream.
+func TestProxyStripsInternalScopesHeader(t *testing.T) {
+	var got http.Header
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header
+	}))
+	defer upstream.Close()
+
+	target, _ := url.Parse(upstream.URL)
+	handler := &routerHandler{rules: []compiledRule{{matchType: matchPrefix, prefix: "/", proxy: newProxy(target)}}}
+
+	req := httptest.NewRequest(http.MethodDelete, "/apis/core/articles/1", nil)
+	req.Header.Add("x-internal-scopes", "portfolio:admin")
+	req.Header.Add("X-Internal-Scopes", "portfolio:admin")
+	req.Header.Set("Authorization", "Bearer token")
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	if got == nil {
+		t.Fatal("request did not reach the upstream")
+	}
+	if values := got.Values("X-Internal-Scopes"); len(values) != 0 {
+		t.Fatalf("X-Internal-Scopes reached the upstream: %q", values)
+	}
+	if got.Get("Authorization") != "Bearer token" {
+		t.Fatal("other headers must still be forwarded")
+	}
+}
