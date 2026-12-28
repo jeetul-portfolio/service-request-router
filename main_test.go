@@ -18,7 +18,7 @@ func TestProxyAddsGatewayTimingAndExposesIt(t *testing.T) {
 
 	target, _ := url.Parse(upstream.URL)
 	rules := []compiledRule{{matchType: matchPrefix, prefix: "/", proxy: newProxy(target)}}
-	handler := withCORS(&routerHandler{rules: rules}, map[string]struct{}{"https://jeetul.com": {}}, nil)
+	handler := withCORS(&routerHandler{rules: rules}, map[string]struct{}{"https://jeetul.com": {}}, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/apis/core/tags", nil)
 	req.Header.Set("Origin", "https://jeetul.com")
@@ -34,5 +34,37 @@ func TestProxyAddsGatewayTimingAndExposesIt(t *testing.T) {
 	}
 	if got := rec.Result().Header.Get("Access-Control-Expose-Headers"); got != "X-Response-Time, X-Start-Time, X-End-Time, Server-Timing" {
 		t.Fatalf("expose headers = %q", got)
+	}
+}
+
+func TestIsOriginAllowedCloudflarePreviewHosts(t *testing.T) {
+	origins := map[string]struct{}{
+		"https://portfolio.jeetulsamaiya-js.workers.dev": {},
+	}
+	suffixes := []string{"-portfolio.jeetulsamaiya-js.workers.dev"}
+
+	allowed := []string{
+		"https://2835dcec-portfolio.jeetulsamaiya-js.workers.dev",
+		"https://fix-reveal-tall-content-mobile-portfolio.jeetulsamaiya-js.workers.dev",
+		"https://portfolio.jeetulsamaiya-js.workers.dev",
+	}
+	for _, origin := range allowed {
+		if !isOriginAllowed(origin, origins, nil, suffixes) {
+			t.Errorf("expected %q to be allowed", origin)
+		}
+	}
+
+	denied := []string{
+		"https://other.jeetulsamaiya-js.workers.dev",
+		"https://-portfolio.jeetulsamaiya-js.workers.dev",
+		"https://a.b-portfolio.jeetulsamaiya-js.workers.dev",
+		"https://2835dcec-portfolio.jeetulsamaiya-js.workers.dev.evil.com",
+		"https://2835dcec-portfolio.evil.com",
+		"http://2835dcec-portfolio.jeetulsamaiya-js.workers.dev",
+	}
+	for _, origin := range denied {
+		if isOriginAllowed(origin, origins, nil, suffixes) {
+			t.Errorf("expected %q to be denied", origin)
+		}
 	}
 }
