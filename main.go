@@ -75,11 +75,16 @@ func main() {
 		"https://admin.jeetul.com": 	   {},
 		"https://admin.jeetulsamaiya.com": {},
 		"https://www.jeetulsamaiya.dev":   {},
+		"https://portfolio.jeetulsamaiya-js.workers.dev": {},
 		"https://localhost:5173":          {},
 		"http://127.0.0.1:4173":           {},
 		"http://localhost:4173":            {},
 	}, []string{
 		"jeetul.com",
+	}, []string{
+		// Cloudflare Workers preview deployments of the portfolio frontend,
+		// e.g. https://2835dcec-portfolio.jeetulsamaiya-js.workers.dev
+		"-portfolio.jeetulsamaiya-js.workers.dev",
 	})
 	addr := fmt.Sprintf(":%d", cfg.Port)
 
@@ -322,10 +327,10 @@ func newProxy(target *url.URL) *httputil.ReverseProxy {
 	return proxy
 }
 
-func withCORS(next http.Handler, allowedOrigins map[string]struct{}, allowedSubdomainRoots []string) http.Handler {
+func withCORS(next http.Handler, allowedOrigins map[string]struct{}, allowedSubdomainRoots []string, allowedHostnameSuffixes []string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := strings.TrimSuffix(strings.TrimSpace(r.Header.Get("Origin")), "/")
-		originAllowed := isOriginAllowed(origin, allowedOrigins, allowedSubdomainRoots)
+		originAllowed := isOriginAllowed(origin, allowedOrigins, allowedSubdomainRoots, allowedHostnameSuffixes)
 
 		if originAllowed {
 			addVaryHeader(w.Header(), "Origin")
@@ -358,7 +363,7 @@ func withCORS(next http.Handler, allowedOrigins map[string]struct{}, allowedSubd
 	})
 }
 
-func isOriginAllowed(origin string, allowedOrigins map[string]struct{}, allowedSubdomainRoots []string) bool {
+func isOriginAllowed(origin string, allowedOrigins map[string]struct{}, allowedSubdomainRoots []string, allowedHostnameSuffixes []string) bool {
 	if _, ok := allowedOrigins[origin]; ok {
 		return true
 	}
@@ -378,6 +383,23 @@ func isOriginAllowed(origin string, allowedOrigins map[string]struct{}, allowedS
 
 		if strings.HasSuffix(hostname, "."+normalizedRoot) {
 			return true
+		}
+	}
+
+	// Hostname suffixes match one label ending in the suffix, e.g.
+	// "-portfolio.example.com" allows "abc-portfolio.example.com" but not
+	// "portfolio.example.com" or "a.b-portfolio.example.com". HTTPS only,
+	// since allowed origins are reflected with credentials allowed.
+	if strings.EqualFold(originURL.Scheme, "https") {
+		for _, suffix := range allowedHostnameSuffixes {
+			normalizedSuffix := strings.ToLower(strings.TrimSpace(suffix))
+			if normalizedSuffix == "" || !strings.HasSuffix(hostname, normalizedSuffix) {
+				continue
+			}
+			label := strings.TrimSuffix(hostname, normalizedSuffix)
+			if label != "" && !strings.Contains(label, ".") {
+				return true
+			}
 		}
 	}
 
